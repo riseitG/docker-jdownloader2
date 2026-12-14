@@ -1,0 +1,21 @@
+# Local testing / running without the Unraid template
+services:
+  jdownloader2:
+    image: ghcr.io/riseitg/docker-jdownloader2:latest
+    # build: .        # build locally instead
+    container_name: JDownloader2
+    ports:
+      - "30500:30500"   # web interface
+      - "5801:5800"     # JDownloader's own window (captchas, settings), needs WEB_PASSWORD
+    environment:
+      - USER_ID=99
+      - GROUP_ID=100
+      - UMASK=0000
+      - TZ=Europe/Berlin
+      # - WEB_USERNAME=admin
+      # - WEB_PASSWORD=change-me       # at least 8 characters
+      # - JDWEB_FOLDERS=Downloads=/output,Movies=/movies
+    volumes:
+      - ./config:/config
+      - ./output:/output
+    restart: unless-stopped

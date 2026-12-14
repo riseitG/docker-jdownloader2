@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>JDownloader2</Name>
+  <Repository>ghcr.io/riseitg/docker-jdownloader2:latest</Repository>
+  <Registry>https://github.com/riseitG/docker-jdownloader2/pkgs/container/docker-jdownloader2</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/riseitG/docker-jdownloader2/issues</Support>
+  <Project>https://github.com/riseitG/docker-jdownloader2</Project>
+  <Overview>JDownloader 2 with a clean, phone-friendly web interface: add links, watch progress, pause, set a speed limit, choose the folder. JDownloader's own window for captchas and settings is included on a second port. Everything runs in one container.</Overview>
+  <Category>Downloaders:</Category>
+  <WebUI>http://[IP]:[PORT:30500]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/riseitG/docker-jdownloader2/main/unraid/jdownloader2.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/riseitG/docker-jdownloader2/main/unraid/icon.png</Icon>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="WebUI-Port" Target="30500" Default="30500" Mode="tcp" Description="Port of the web interface" Type="Port" Display="always" Required="true" Mask="false">30500</Config>
+  <Config Name="JDownloader window" Target="5800" Default="5801" Mode="tcp" Description="Port of JDownloader's own window, for captchas, accounts and settings. Only reachable if a password is set below." Type="Port" Display="always" Required="false" Mask="false">5801</Config>
+  <Config Name="Downloads" Target="/output" Default="/mnt/user/downloads/jdownloader" Mode="rw" Description="Downloads are saved here" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/downloads/jdownloader</Config>
+  <Config Name="AppData" Target="/config" Default="/mnt/user/appdata/jdownloader2" Mode="rw" Description="JDownloader with its settings, accounts and logs, and the web interface's login (/config/webui)" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/jdownloader2</Config>
+  <Config Name="Username" Target="WEB_USERNAME" Default="admin" Mode="" Description="User name for the web interface and the JDownloader window" Type="Variable" Display="always" Required="false" Mask="false">admin</Config>
+  <Config Name="Password" Target="WEB_PASSWORD" Default="" Mode="" Description="Password for both pages, at least 8 characters (use a long random one). Empty = the web interface asks for a setup code from the container log, and the JDownloader window is off." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Time zone" Target="TZ" Default="Europe/Berlin" Mode="" Description="Time zone, e.g. Europe/Berlin" Type="Variable" Display="always" Required="false" Mask="false">Europe/Berlin</Config>
+  <Config Name="Save-to folders" Target="JDWEB_FOLDERS" Default="Downloads=/output" Mode="" Description="Folders offered under 'Save to', e.g. Downloads=/output,Movies=/movies. Add each additional folder as a path with the same container path." Type="Variable" Display="advanced" Required="false" Mask="false">Downloads=/output</Config>
+  <Config Name="Reverse proxy" Target="JDWEB_TRUST_PROXY" Default="0|1" Mode="" Description="1 = only if the page is always opened through a reverse proxy (Nginx Proxy Manager, SWAG ...): login lock per visitor and secure cookies" Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+  <Config Name="Max. memory" Target="JDOWNLOADER_MAX_MEM" Default="" Mode="" Description="Memory limit of JDownloader, e.g. 1G. Empty = automatic." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Dark JDownloader window" Target="DARK_MODE" Default="0|1" Mode="" Description="1 = dark theme for the JDownloader window" Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+  <Config Name="USER_ID" Target="USER_ID" Default="99" Mode="" Description="User ID the apps run as (Unraid: 99 = nobody)" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="GROUP_ID" Target="GROUP_ID" Default="100" Mode="" Description="Group ID the apps run as (Unraid: 100 = users)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="UMASK" Target="UMASK" Default="0000" Mode="" Description="Umask for created files" Type="Variable" Display="advanced" Required="false" Mask="false">0000</Config>
+</Container>

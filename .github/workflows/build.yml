@@ -1,0 +1,181 @@
+name: Build & Publish
+
+# Tests and builds the image whenever
+#  - a new release of the JDownloader base image appears (checked every day),
+#  - this repository's main branch changes,
+#  - or the workflow is started manually.
+# Unraid notices the new digest of the :latest tag and shows "update ready".
+# Pull requests are only tested.
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "unraid/**"
+      - "docker-compose.yml"
+      - "UPSTREAM_VERSION"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: build-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.upstream.outputs.version }}
+      changed: ${{ steps.upstream.outputs.changed }}
+      build: ${{ steps.upstream.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Determine latest base image
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current="$(tr -d '[:space:]' < UPSTREAM_VERSION)"
+          latest="$(gh api repos/jlesage/docker-jdownloader-2/releases/latest --jq .tag_name)"
+          # the release can be out before its image is
+          if ! docker buildx imagetools inspect "jlesage/jdownloader-2:$latest" > /dev/null; then
+            echo "Image $latest is not available yet, staying on $current"
+            latest="$current"
+          fi
+          echo "Upstream: $latest | last built: $current"
+          changed=false; [ "$latest" != "$current" ] && changed=true
+          build=$changed
+          [ "${{ github.event_name }}" != "schedule" ] && build=true
+          {
+            echo "version=$latest"
+            echo "changed=$changed"
+            echo "build=$build"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Tests
+        working-directory: app
+        run: python -m unittest discover -s tests -v
+
+      - name: Determine image name
+        id: meta
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build test image (amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: jd-test:latest
+          build-args: |
+            JD_IMAGE_VERSION=${{ needs.check.outputs.version }}
+            BUILD_REVISION=${{ steps.meta.outputs.short }}
+
+      - name: Smoke test
+        run: |
+          set -x
+          trap 'docker logs jd; tail -n 50 "$RUNNER_TEMP/config/logs/output.log"' ERR
+          mkdir -p "$RUNNER_TEMP/config" "$RUNNER_TEMP/output"
+          docker run -d --name jd -p 30500:30500 -p 5801:5800 -e USER_ID=99 -e GROUP_ID=100 \
+            -e WEB_USERNAME=tester -e WEB_PASSWORD=smoke-test-pw \
+            -v "$RUNNER_TEMP/config:/config" -v "$RUNNER_TEMP/output:/output" jd-test:latest
+          for i in $(seq 1 60); do curl -fs http://localhost:30500/healthz && break; sleep 1; done
+          # nothing without a login, on both pages
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:30500/api/state)" = 401
+          for i in $(seq 1 60); do curl -s -o /dev/null http://localhost:5801/ && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5801/)" != 200
+          login() {
+            curl -s -o /dev/null -w '%{http_code}' -c cookies -H 'X-JDWeb: 1' -H 'Content-Type: application/json' \
+              -d "{\"username\":\"$1\",\"password\":\"$2\"}" http://localhost:30500/api/login
+          }
+          test "$(login tester wrong-password)" = 401
+          test "$(login tester smoke-test-pw)" = 200
+          # JDownloader updates itself on the first start, then its API has to answer
+          for i in $(seq 1 120); do curl -fs -b cookies http://localhost:30500/api/state > state.json && break; sleep 5; done
+          grep -q '"controller"' state.json
+          curl -fsS -b cookies http://localhost:30500/api/folders | grep -q '"default":"/output"'
+          # web interface and JDownloader run as the unprivileged Unraid user, the password is kept from JDownloader
+          docker exec jd sh -c 'for p in $(pgrep java) $(pgrep -f [/]app/server.py); do grep -E "^Uid:\s+99\s" /proc/$p/status || exit 1; done'
+          docker exec -u 99:100 jd sh -c 'for p in $(pgrep java); do grep -q USER_ID= /proc/$p/environ || exit 1; ! grep -q smoke-test-pw /proc/$p/environ || exit 1; done'
+          docker stop -t 30 jd
+          docker logs jd
+
+      - name: Smoke test without a password
+        run: |
+          set -x
+          trap 'docker logs jd-setup' ERR
+          docker run -d --name jd-setup -p 30501:30500 -p 5802:5800 jd-test:latest
+          for i in $(seq 1 60); do curl -fs http://localhost:30501/healthz && break; sleep 1; done
+          curl -fsS http://localhost:30501/api/session | grep -q '"setup":true'
+          docker logs jd-setup 2>&1 | grep -q "setup code:"
+          # the JDownloader window has no login then, so it must not be reachable
+          sleep 20
+          if curl -s -m 5 -o /dev/null http://localhost:5802/; then exit 1; fi
+          docker rm -f jd-setup
+
+      - name: Log in to GHCR
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # provenance off and Docker media types so Unraid reliably detects updates
+      - name: Build & publish multi-arch
+        if: github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          provenance: false
+          platforms: linux/amd64,linux/arm64
+          outputs: type=image,push=true,oci-mediatypes=false
+          build-args: |
+            JD_IMAGE_VERSION=${{ needs.check.outputs.version }}
+            BUILD_REVISION=${{ steps.meta.outputs.short }}
+          tags: |
+            ${{ steps.meta.outputs.image }}:latest
+            ${{ steps.meta.outputs.image }}:${{ needs.check.outputs.version }}
+          labels: |
+            org.opencontainers.image.version=${{ needs.check.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+  record:
+    needs: [check, build]
+    if: needs.check.outputs.changed == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Record built upstream version
+        run: |
+          echo "${{ needs.check.outputs.version }}" > UPSTREAM_VERSION
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add UPSTREAM_VERSION
+          git commit -m "Upstream JDownloader image ${{ needs.check.outputs.version }}" || exit 0
+          git push
